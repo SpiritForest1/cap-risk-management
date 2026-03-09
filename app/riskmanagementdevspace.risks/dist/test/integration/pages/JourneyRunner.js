@@ -1,0 +1,2 @@
+sap.ui.define(["sap/fe/test/JourneyRunner","riskmanagementdevspace/risks/test/integration/pages/RisksList","riskmanagementdevspace/risks/test/integration/pages/RisksObjectPage"],function(e,s,t){"use strict";var a=new e({launchUrl:sap.ui.require.toUrl("riskmanagementdevspace/risks")+"/test/flpSandbox.html#riskmanagementdevspacerisks-tile",pages:{onTheRisksList:s,onTheRisksObjectPage:t},async:true});return a});
+//# sourceMappingURL=JourneyRunner.js.map

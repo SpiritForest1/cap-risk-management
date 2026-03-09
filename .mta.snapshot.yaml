@@ -1,0 +1,231 @@
+_schema-version: '3.1'
+ID: RiskManagementDevSpace
+version: 1.0.0
+description: A simple CAP project.
+parameters:
+  deploy_mode: html5-repo
+  enable-parallel-deployments: true
+  subdomain: eba67bdbtrial
+build-parameters:
+  before-all:
+    - builder: custom
+      commands:
+        - rm -rf build/dist
+        - mkdir -p build/dist
+        - rm -rf build/ui-deployer
+        - mkdir -p build/ui-deployer
+    - builder: custom
+      commands:
+        - npm install --production
+        - >-
+          bash -c "cds -v | grep 'cds-dk' || npm i --production --no-save
+          @sap/cds-dk"
+        - bash -c "export PATH=$PATH:$(pwd)/node_modules/.bin"
+        - cds build --production
+  after-all:
+    - builder: custom
+      commands:
+        - npm install
+modules:
+  - name: RiskManagementDevSpace-riskmanagementdevspace.risks
+    type: html5
+    path: app/riskmanagementdevspace.risks
+    build-parameters:
+      builder: custom
+      commands:
+        - rm -rf dist-zip dist
+        - npm install
+        - >-
+          npx -p @ui5/cli@^3.0.0 ui5 build --dest dist
+          --include-task=generateCachebusterInfo
+        - mkdir dist-zip
+        - >-
+          bash -c "cd dist && npx bestzip
+          ../dist-zip/riskmanagementdevspacerisks.zip *"
+      _artifactName: riskmanagementdevspacerisks.zip
+      supported-platforms: []
+      build-result: dist-zip
+  - name: RiskManagementDevSpace-db-deployer
+    type: hdb
+    path: gen/db
+    parameters:
+      buildpack: nodejs_buildpack
+    build-parameters:
+      builder: npm
+      ignore:
+        - node_modules
+        - package-lock.json
+    requires:
+      - name: RiskManagementDevSpace-service-uaa
+      - name: RiskManagementDevSpace-service-db
+  - name: RiskManagementDevSpace-srv
+    type: nodejs
+    path: gen/srv
+    parameters:
+      memory: 256MB
+    provides:
+      - name: srv-api
+        properties:
+          srv-url: ${default-url}
+    build-parameters:
+      builder: npm
+      ignore:
+        - node_modules
+        - package-lock.json
+    requires:
+      - name: RiskManagementDevSpace-service-uaa
+      - name: RiskManagementDevSpace-service-db
+      - name: RiskManagementDevSpace-service-destination
+      - name: RiskManagementDevSpace-service-metadata
+      - name: RiskManagementDevSpace-service-connectivity
+      - name: RiskManagementDevSpace-service-logs
+  - name: RiskManagementDevSpace-aux-destinations
+    type: com.sap.application.content
+    parameters:
+      content:
+        subaccount:
+          existing_destinations_policy: update
+          destinations:
+            - Authentication: OAuth2UserTokenExchange
+              Name: RiskManagementDevSpace-service-uaa
+              ServiceInstanceName: RiskManagementDevSpace-uaa
+              ServiceKeyName: RiskManagementDevSpace-uaa-key
+              sap.cloud.service: lcap.RiskManagementDevSpace
+            - Authentication: OAuth2UserTokenExchange
+              Name: RiskManagementDevSpace-app-srv
+              TokenServiceInstanceName: RiskManagementDevSpace-uaa
+              TokenServiceKeyName: RiskManagementDevSpace-uaa-key
+              URL: ~{srv-api/srv-url}
+              sap.cloud.service: lcap.RiskManagementDevSpace
+            - Name: RiskManagementDevSpace-service-html5-apps-repo-host
+              ServiceInstanceName: RiskManagementDevSpace-html5-apps-repo-host
+              ServiceKeyName: RiskManagementDevSpace-html5-apps-repo-host-key
+              sap.cloud.service: lcap.RiskManagementDevSpace
+            - Authentication: OAuth2UserTokenExchange
+              Name: RiskManagementDevSpace-RiskManagementService
+              TokenServiceInstanceName: RiskManagementDevSpace-uaa
+              TokenServiceKeyName: RiskManagementDevSpace-uaa-key
+              URL: ~{srv-api/srv-url}/service/RiskManagementService
+              sap.cloud.service: lcap.RiskManagementDevSpace
+              sap.applicationdevelopment.actions.enabled: false
+              sap.build.usage: CAP
+              sap.processautomation.enabled: false
+              HTML5.DynamicDestination: false
+              WebIDEEnabled: false
+              MobileEnabled: false
+              AppgyverEnabled: false
+    build-parameters:
+      no-source: true
+    requires:
+      - name: RiskManagementDevSpace-service-uaa
+        parameters:
+          service-key:
+            name: RiskManagementDevSpace-uaa-key
+      - name: srv-api
+      - name: RiskManagementDevSpace-service-html5-apps-repo-host
+        parameters:
+          service-key:
+            name: RiskManagementDevSpace-html5-apps-repo-host-key
+      - name: RiskManagementDevSpace-service-destination
+        parameters:
+          content-target: true
+  - name: RiskManagementDevSpace-launchpad
+    type: html5
+    path: build/launchpad
+    build-parameters:
+      builder: custom
+      commands:
+        - npm install
+        - >-
+          npx -p @ui5/cli@^3.0.0 ui5 build --dest dist
+          --include-task=generateCachebusterInfo
+        - bash -c "cd dist && npx bestzip ../../../build/dist/launchpad.zip *"
+        - rm -rf dist
+      _artifactName: launchpad.zip
+      supported-platforms: []
+      build-result: ../../build/dist
+  - name: RiskManagementDevSpace-aux-ui-deployer
+    type: com.sap.application.content
+    path: build/ui-deployer
+    build-parameters:
+      build-result: resources
+      requires:
+        - name: RiskManagementDevSpace-riskmanagementdevspace.risks
+          artifacts:
+            - riskmanagementdevspacerisks.zip
+          target-path: resources
+        - name: RiskManagementDevSpace-launchpad
+          artifacts:
+            - launchpad.zip
+          target-path: resources
+    requires:
+      - name: RiskManagementDevSpace-service-html5-apps-repo-host
+        parameters:
+          content-target: true
+resources:
+  - type: org.cloudfoundry.managed-service
+    name: RiskManagementDevSpace-service-uaa
+    parameters:
+      service: xsuaa
+      service-plan: application
+      service-name: RiskManagementDevSpace-uaa
+      path: xs-security.json
+      config:
+        oauth2-configuration:
+          redirect-uris:
+            - https://${subdomain}.launchpad.${default-domain}/login/*
+            - https://${subdomain}.${default-domain}/login/*
+          credential-types:
+            - binding-secret
+            - x509
+        xsappname: RiskManagementDevSpace-${space}
+        role-collections:
+          - description: RiskViewer
+            name: RiskManagementDevSpace-RiskViewer-${space}
+            role-template-references:
+              - $XSAPPNAME.RiskViewer
+          - description: RiskManager
+            name: RiskManagementDevSpace-RiskManager-${space}
+            role-template-references:
+              - $XSAPPNAME.RiskManager
+  - type: org.cloudfoundry.managed-service
+    name: RiskManagementDevSpace-service-db
+    parameters:
+      service: hana
+      service-plan: hdi-shared
+      service-name: RiskManagementDevSpace-db
+  - type: org.cloudfoundry.managed-service
+    name: RiskManagementDevSpace-service-destination
+    parameters:
+      service: destination
+      service-plan: lite
+      service-name: RiskManagementDevSpace-destination
+      config:
+        HTML5Runtime_enabled: true
+        version: 1.0.0
+  - type: org.cloudfoundry.user-provided-service
+    name: RiskManagementDevSpace-service-metadata
+    parameters:
+      service: metadata
+      service-plan: standard
+      service-name: RiskManagementDevSpace-metadata
+      config:
+        default-domain: ${default-domain}
+  - type: org.cloudfoundry.managed-service
+    name: RiskManagementDevSpace-service-connectivity
+    parameters:
+      service: connectivity
+      service-plan: lite
+      service-name: RiskManagementDevSpace-connectivity
+  - type: org.cloudfoundry.managed-service
+    name: RiskManagementDevSpace-service-logs
+    parameters:
+      service: application-logs
+      service-plan: lite
+      service-name: RiskManagementDevSpace-logs
+  - type: org.cloudfoundry.managed-service
+    name: RiskManagementDevSpace-service-html5-apps-repo-host
+    parameters:
+      service: html5-apps-repo
+      service-plan: app-host
+      service-name: RiskManagementDevSpace-html5-apps-repo-host
